@@ -1,0 +1,311 @@
+---
+# Ansible Playbook for Ubuntu Development Environment
+# Supports: Ubuntu 22.04 and 24.04
+#
+# Usage:
+#   ansible-playbook -i localhost, -c local devenv-setup.yml
+#   or with sudo:
+#   ansible-playbook -i localhost, -c local --ask-become-pass devenv-setup.yml
+#
+# Variables can be overridden:
+#   ansible-playbook ... --extra-vars "github_user=yourusername"
+
+- name: Setup Ubuntu Development Environment
+  hosts: localhost
+  connection: local
+  become: yes
+  
+  vars:
+    github_user: "0xbadc0fee"
+    install_clang: true
+    install_emacs: true
+    install_embedded_tools: true
+    install_optional_tools: true
+    clone_second_brain: true
+    
+    # Detect Ubuntu version
+    ubuntu_version: "{{ ansible_distribution_version }}"
+    
+  tasks:
+    - name: Display system information
+      debug:
+        msg: "Setting up development environment on Ubuntu {{ ubuntu_version }}"
+    
+    - name: Verify Ubuntu version
+      assert:
+        that:
+          - ubuntu_version in ['22.04', '24.04']
+        fail_msg: "This playbook supports Ubuntu 22.04 and 24.04"
+        success_msg: "Ubuntu version {{ ubuntu_version }} is supported"
+    
+    # Core System Setup
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+    
+    - name: Install core development packages
+      apt:
+        name:
+          - build-essential
+          - gcc
+          - g++
+          - make
+          - cmake
+          - git
+          - curl
+          - wget
+          - unzip
+          - ripgrep
+          - fd-find
+          - xclip
+          - python3
+          - python3-pip
+          - python3-venv
+          - pkg-config
+          - libssl-dev
+          - software-properties-common
+        state: present
+    
+    # GCC Toolchain
+    - name: Install GCC development tools
+      apt:
+        name:
+          - gcc-multilib
+          - g++-multilib
+          - gdb
+          - valgrind
+        state: present
+    
+    # CLANG/LLVM Toolchain
+    - name: Install CLANG tools for Ubuntu 22.04
+      apt:
+        name:
+          - clang-14
+          - lldb-14
+          - lld-14
+          - clang-format-14
+          - clang-tidy-14
+        state: present
+      when:
+        - install_clang
+        - ubuntu_version == '22.04'
+    
+    - name: Setup CLANG alternatives for Ubuntu 22.04
+      alternatives:
+        name: "{{ item.name }}"
+        link: "/usr/bin/{{ item.name }}"
+        path: "/usr/bin/{{ item.name }}-14"
+        priority: 100
+      loop:
+        - { name: 'clang' }
+        - { name: 'clang++' }
+      when:
+        - install_clang
+        - ubuntu_version == '22.04'
+    
+    - name: Install CLANG tools for Ubuntu 24.04
+      apt:
+        name:
+          - clang-18
+          - lldb-18
+          - lld-18
+          - clang-format-18
+          - clang-tidy-18
+        state: present
+      when:
+        - install_clang
+        - ubuntu_version == '24.04'
+    
+    - name: Setup CLANG alternatives for Ubuntu 24.04
+      alternatives:
+        name: "{{ item.name }}"
+        link: "/usr/bin/{{ item.name }}"
+        path: "/usr/bin/{{ item.name }}-18"
+        priority: 100
+      loop:
+        - { name: 'clang' }
+        - { name: 'clang++' }
+      when:
+        - install_clang
+        - ubuntu_version == '24.04'
+    
+    # Neovim Installation
+    - name: Check if Neovim is already installed
+      stat:
+        path: /opt/nvim-linux64
+      register: nvim_installed
+    
+    - name: Download Neovim
+      get_url:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-linux64.tar.gz
+        dest: /tmp/nvim-linux64.tar.gz
+      when: not nvim_installed.stat.exists
+    
+    - name: Extract Neovim
+      unarchive:
+        src: /tmp/nvim-linux64.tar.gz
+        dest: /opt
+        remote_src: yes
+      when: not nvim_installed.stat.exists
+    
+    - name: Create Neovim symlink
+      file:
+        src: /opt/nvim-linux64/bin/nvim
+        dest: /usr/local/bin/nvim
+        state: link
+    
+    # Neovim Configuration (as regular user)
+    - name: Backup existing Neovim config
+      become: no
+      shell: |
+        if [ -d "$HOME/.config/nvim" ]; then
+          mv "$HOME/.config/nvim" "$HOME/.config/nvim.backup.$(date +%s)"
+        fi
+      args:
+        executable: /bin/bash
+    
+    - name: Clone Neovim configuration
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/kickstart.nvim.git"
+        dest: "{{ ansible_env.HOME }}/.config/nvim"
+        update: yes
+    
+    # Emacs Installation
+    - name: Add Emacs PPA for Ubuntu 22.04
+      apt_repository:
+        repo: ppa:kelleyk/emacs
+        state: present
+      when:
+        - install_emacs
+        - ubuntu_version == '22.04'
+    
+    - name: Install Emacs on Ubuntu 22.04
+      apt:
+        name: emacs28
+        state: present
+        update_cache: yes
+      when:
+        - install_emacs
+        - ubuntu_version == '22.04'
+    
+    - name: Install Emacs on Ubuntu 24.04
+      apt:
+        name: emacs
+        state: present
+      when:
+        - install_emacs
+        - ubuntu_version == '24.04'
+    
+    # Spacemacs Configuration
+    - name: Backup existing Emacs config
+      become: no
+      shell: |
+        if [ -d "$HOME/.emacs.d" ]; then
+          mv "$HOME/.emacs.d" "$HOME/.emacs.d.backup.$(date +%s)"
+        fi
+      args:
+        executable: /bin/bash
+      when: install_emacs
+    
+    - name: Clone Spacemacs
+      become: no
+      git:
+        repo: https://github.com/syl20bnr/spacemacs
+        dest: "{{ ansible_env.HOME }}/.emacs.d"
+      when: install_emacs
+    
+    - name: Backup existing Spacemacs config
+      become: no
+      shell: |
+        if [ -d "$HOME/.spacemacs.d" ]; then
+          mv "$HOME/.spacemacs.d" "$HOME/.spacemacs.d.backup.$(date +%s)"
+        fi
+      args:
+        executable: /bin/bash
+      when: install_emacs
+    
+    - name: Clone dotspacemacs configuration
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/dotspacemacs.git"
+        dest: "{{ ansible_env.HOME }}/.spacemacs.d"
+      when: install_emacs
+    
+    # Development Environment Setup
+    - name: Clone cDevSetup repository
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/cDevSetup.git"
+        dest: "{{ ansible_env.HOME }}/.devsetup"
+        update: yes
+    
+    # 2nd Brain
+    - name: Clone 2nd-brain repository
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/2nd-brain.git"
+        dest: "{{ ansible_env.HOME }}/2nd-brain"
+      when: clone_second_brain
+    
+    # Embedded Development Tools
+    - name: Install embedded development tools
+      apt:
+        name:
+          - minicom
+          - screen
+          - picocom
+          - openocd
+          - gdb-multiarch
+        state: present
+      when: install_embedded_tools
+    
+    - name: Add user to dialout group
+      user:
+        name: "{{ ansible_env.USER }}"
+        groups: dialout
+        append: yes
+      when: install_embedded_tools
+    
+    # Optional Tools
+    - name: Install optional development tools
+      apt:
+        name:
+          - tmux
+          - htop
+          - tree
+          - jq
+          - shellcheck
+          - nodejs
+          - npm
+        state: present
+      when: install_optional_tools
+    
+    # Shell Configuration
+    - name: Add development aliases to .bashrc
+      become: no
+      blockinfile:
+        path: "{{ ansible_env.HOME }}/.bashrc"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - Dev Environment"
+        block: |
+          # Development environment aliases
+          alias ll='ls -alF'
+          alias la='ls -A'
+          alias l='ls -CF'
+          alias vim='nvim'
+          alias vi='nvim'
+          
+          # Embedded development shortcuts
+          alias serial='sudo minicom -D /dev/ttyUSB0 -b 115200'
+        create: yes
+    
+    - name: Display completion message
+      debug:
+        msg:
+          - "=== Setup Complete ==="
+          - "Next steps:"
+          - "1. Log out and back in (for group membership)"
+          - "2. Run 'nvim' to complete plugin installation"
+          - "3. Run 'emacs' to complete package installation"
+          - "4. Source ~/.bashrc or restart terminal"

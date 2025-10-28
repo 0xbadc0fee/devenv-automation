@@ -1,0 +1,530 @@
+---
+# Enhanced Ansible Playbook for Ubuntu Development Environment
+# Based on actual repository analysis
+# Supports: Ubuntu 22.04 and 24.04
+#
+# Usage:
+#   ansible-playbook -i localhost, -c local --ask-become-pass devenv-setup-enhanced.yml
+
+- name: Setup Ubuntu Development Environment (Enhanced)
+  hosts: localhost
+  connection: local
+  become: yes
+  
+  vars:
+    github_user: "0xbadc0fee"
+    install_clang: true
+    install_emacs: true
+    install_embedded_tools: true
+    install_optional_tools: true
+    clone_second_brain: true
+    install_nerd_fonts: true
+    setup_org_directories: true
+    
+    # Detected from your repos
+    neovim_build_from_source: false  # Set true for latest, false for stable release
+    emacs_version: "29.4"  # Your preferred version from cDevSetup
+    
+    ubuntu_version: "{{ ansible_distribution_version }}"
+    
+  tasks:
+    - name: Display system information
+      debug:
+        msg: "Setting up development environment on Ubuntu {{ ubuntu_version }}"
+    
+    - name: Verify Ubuntu version
+      assert:
+        that:
+          - ubuntu_version in ['22.04', '24.04']
+        fail_msg: "This playbook supports Ubuntu 22.04 and 24.04"
+    
+    # Core System Setup
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+    
+    - name: Install core development packages
+      apt:
+        name:
+          - build-essential
+          - gcc
+          - g++
+          - make
+          - cmake
+          - autoconf
+          - automake
+          - libtool
+          - libtool-bin
+          - ninja-build
+          - pkg-config
+          - git
+          - curl
+          - wget
+          - unzip
+          - ripgrep
+          - fd-find
+          - xclip
+          - python3
+          - python3-pip
+          - python3-venv
+          - libssl-dev
+          - software-properties-common
+          - gettext
+          - tmux
+          - fontconfig
+        state: present
+    
+    # GCC Toolchain
+    - name: Install GCC development tools
+      apt:
+        name:
+          - gcc-multilib
+          - g++-multilib
+          - gdb
+          - valgrind
+        state: present
+    
+    # CLANG/LLVM + Language Servers (from cDevSetup)
+    - name: Install CLANG and language servers for Ubuntu 22.04
+      apt:
+        name:
+          - clang-14
+          - lldb-14
+          - lld-14
+          - clang-format-14
+          - clang-tidy-14
+        state: present
+      when:
+        - install_clang
+        - ubuntu_version == '22.04'
+    
+    - name: Setup CLANG alternatives for Ubuntu 22.04
+      alternatives:
+        name: "{{ item.name }}"
+        link: "/usr/bin/{{ item.name }}"
+        path: "/usr/bin/{{ item.name }}-14"
+        priority: 100
+      loop:
+        - { name: 'clang' }
+        - { name: 'clang++' }
+      when:
+        - install_clang
+        - ubuntu_version == '22.04'
+    
+    - name: Install CLANG and language servers for Ubuntu 24.04
+      apt:
+        name:
+          - clang-18
+          - lldb-18
+          - lld-18
+          - clang-format-18
+          - clang-tidy-18
+        state: present
+      when:
+        - install_clang
+        - ubuntu_version == '24.04'
+    
+    - name: Setup CLANG alternatives for Ubuntu 24.04
+      alternatives:
+        name: "{{ item.name }}"
+        link: "/usr/bin/{{ item.name }}"
+        path: "/usr/bin/{{ item.name }}-18"
+        priority: 100
+      loop:
+        - { name: 'clang' }
+        - { name: 'clang++' }
+      when:
+        - install_clang
+        - ubuntu_version == '24.04'
+    
+    # Snap for bash-language-server (from cDevSetup)
+    - name: Install snapd
+      apt:
+        name: snapd
+        state: present
+    
+    - name: Install bash-language-server via snap
+      snap:
+        name: bash-language-server
+        classic: yes
+        state: present
+    
+    # NPM for additional language servers (from cDevSetup)
+    - name: Install nodejs and npm
+      apt:
+        name:
+          - nodejs
+          - npm
+        state: present
+    
+    - name: Install TypeScript language server
+      become: no
+      npm:
+        name: "{{ item }}"
+        global: yes
+        state: present
+      loop:
+        - typescript-language-server
+        - typescript
+    
+    - name: Install Python LSP server
+      become: no
+      pip:
+        name: python-lsp-server
+        state: present
+        extra_args: --break-system-packages
+    
+    # Neovim Installation
+    - name: Check if building Neovim from source
+      debug:
+        msg: "Building from source: {{ neovim_build_from_source }}"
+    
+    - name: Install Neovim dependencies for building from source
+      apt:
+        name:
+          - autoconf
+          - automake
+          - cmake
+          - g++
+          - libtool
+          - libtool-bin
+          - ninja-build
+          - pkg-config
+          - unzip
+          - gettext
+        state: present
+      when: neovim_build_from_source
+    
+    - name: Clone Neovim repository
+      become: no
+      git:
+        repo: https://github.com/neovim/neovim
+        dest: "{{ ansible_env.HOME }}/neovim-build"
+        version: stable
+        update: yes
+      when: neovim_build_from_source
+    
+    - name: Build Neovim from source
+      become: no
+      shell: |
+        cd {{ ansible_env.HOME }}/neovim-build
+        make CMAKE_BUILD_TYPE=RelWithDebInfo
+      when: neovim_build_from_source
+    
+    - name: Install Neovim from source
+      shell: |
+        cd {{ ansible_env.HOME }}/neovim-build
+        make install
+      when: neovim_build_from_source
+    
+    # Alternative: Install prebuilt Neovim (faster)
+    - name: Download prebuilt Neovim
+      get_url:
+        url: https://github.com/neovim/neovim/releases/latest/download/nvim-linux64.tar.gz
+        dest: /tmp/nvim-linux64.tar.gz
+      when: not neovim_build_from_source
+    
+    - name: Extract Neovim
+      unarchive:
+        src: /tmp/nvim-linux64.tar.gz
+        dest: /opt
+        remote_src: yes
+      when: not neovim_build_from_source
+    
+    - name: Create Neovim symlink
+      file:
+        src: /opt/nvim-linux64/bin/nvim
+        dest: /usr/local/bin/nvim
+        state: link
+      when: not neovim_build_from_source
+    
+    # Neovim Configuration
+    - name: Backup existing Neovim config
+      become: no
+      shell: |
+        if [ -d "$HOME/.config/nvim" ]; then
+          mv "$HOME/.config/nvim" "$HOME/.config/nvim.backup.$(date +%s)"
+        fi
+      args:
+        executable: /bin/bash
+    
+    - name: Clone kickstart.nvim configuration
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/kickstart.nvim.git"
+        dest: "{{ ansible_env.HOME }}/.config/nvim"
+        update: yes
+    
+    # Nerd Fonts Installation (from cDevSetup nerdfontinstall.sh)
+    - name: Create fonts directory
+      become: no
+      file:
+        path: "{{ ansible_env.HOME }}/.local/share/fonts"
+        state: directory
+        mode: '0755'
+      when: install_nerd_fonts
+    
+    - name: Download and install Nerd Fonts
+      become: no
+      shell: |
+        fonts_dir="${HOME}/.local/share/fonts"
+        version='3.1.1'
+        
+        fonts=(
+          "SourceCodePro"
+          "FiraCode"
+          "JetBrainsMono"
+          "Hack"
+          "Meslo"
+        )
+        
+        for font in "${fonts[@]}"; do
+          zip_file="${font}.zip"
+          download_url="https://github.com/ryanoasis/nerd-fonts/releases/download/v${version}/${zip_file}"
+          echo "Downloading ${font}..."
+          
+          if ! wget -q "$download_url" -O "/tmp/${zip_file}"; then
+            echo "Failed to download ${font}, skipping..."
+            continue
+          fi
+          
+          unzip -q -o "/tmp/${zip_file}" -d "$fonts_dir"
+          rm "/tmp/${zip_file}"
+        done
+        
+        # Remove Windows Compatible fonts
+        find "$fonts_dir" -name '*Windows Compatible*' -delete
+        
+        # Refresh font cache
+        fc-cache -fv
+      args:
+        executable: /bin/bash
+      when: install_nerd_fonts
+    
+    # Emacs Installation (from cDevSetup - building from source)
+    - name: Install Emacs build dependencies
+      apt:
+        name:
+          - build-essential
+          - autoconf
+          - automake
+          - git
+          - make
+          - libgtk-4-dev
+          - libwebkitgtk-6.0-dev
+          - libxpm-dev
+          - libgif-dev
+          - libjpeg-dev
+          - libxft-dev
+          - libotf-dev
+          - librsvg2-dev
+          - libwebp-dev
+          - libxml2-dev
+          - texinfo
+          - xorg-dev
+          - libpng-dev
+          - libncurses5-dev
+        state: present
+      when:
+        - install_emacs
+        - ubuntu_version == '24.04'
+    
+    - name: Check if Emacs already installed
+      stat:
+        path: /usr/local/bin/emacs
+      register: emacs_installed
+      when: install_emacs
+    
+    - name: Download Emacs source
+      get_url:
+        url: "https://mirror.fcix.net/gnu/emacs/emacs-{{ emacs_version }}.tar.xz"
+        dest: "/tmp/emacs-{{ emacs_version }}.tar.xz"
+      when:
+        - install_emacs
+        - not emacs_installed.stat.exists
+    
+    - name: Extract Emacs source
+      unarchive:
+        src: "/tmp/emacs-{{ emacs_version }}.tar.xz"
+        dest: /tmp
+        remote_src: yes
+      when:
+        - install_emacs
+        - not emacs_installed.stat.exists
+    
+    - name: Configure Emacs
+      shell: |
+        cd /tmp/emacs-{{ emacs_version }}
+        ./configure
+      when:
+        - install_emacs
+        - not emacs_installed.stat.exists
+    
+    - name: Build Emacs (this takes 5-10 minutes)
+      shell: |
+        cd /tmp/emacs-{{ emacs_version }}
+        make -j$(nproc)
+      when:
+        - install_emacs
+        - not emacs_installed.stat.exists
+    
+    - name: Install Emacs
+      shell: |
+        cd /tmp/emacs-{{ emacs_version }}
+        make install
+      when:
+        - install_emacs
+        - not emacs_installed.stat.exists
+    
+    # Alternative for Ubuntu 22.04 - use PPA
+    - name: Add Emacs PPA for Ubuntu 22.04
+      apt_repository:
+        repo: ppa:kelleyk/emacs
+        state: present
+      when:
+        - install_emacs
+        - ubuntu_version == '22.04'
+    
+    - name: Install Emacs from PPA on Ubuntu 22.04
+      apt:
+        name: emacs28
+        state: present
+        update_cache: yes
+      when:
+        - install_emacs
+        - ubuntu_version == '22.04'
+    
+    # Spacemacs Configuration
+    - name: Backup existing Emacs config
+      become: no
+      shell: |
+        [ -d $HOME/.emacs.d ] && mv $HOME/.emacs.d $HOME/.emacs.d.bak.$(date +%s)
+        [ -f $HOME/.emacs.el ] && mv $HOME/.emacs.el $HOME/.emacs.el.bak.$(date +%s)
+        [ -f $HOME/.emacs ] && mv $HOME/.emacs $HOME/.emacs.bak.$(date +%s)
+      args:
+        executable: /bin/bash
+      when: install_emacs
+    
+    - name: Clone Spacemacs
+      become: no
+      git:
+        repo: https://github.com/syl20bnr/spacemacs
+        dest: "{{ ansible_env.HOME }}/.emacs.d"
+      when: install_emacs
+    
+    - name: Clone dotspacemacs configuration
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/dotspacemacs.git"
+        dest: "{{ ansible_env.HOME }}/.spacemacs.d"
+      when: install_emacs
+    
+    # Org-mode directory structure (from cDevSetup and 2nd-brain)
+    - name: Create org-mode directory structure
+      become: no
+      file:
+        path: "{{ ansible_env.HOME }}/org/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - gtd
+        - gtd/projects
+        - gtd/jira-projects
+        - roam
+        - roam/daily
+      when: setup_org_directories
+    
+    # Clone 2nd-brain if requested
+    - name: Clone 2nd-brain repository
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/2nd-brain.git"
+        dest: "{{ ansible_env.HOME }}/2nd-brain"
+      when: clone_second_brain
+    
+    - name: Symlink 2nd-brain to ~/org (optional)
+      become: no
+      file:
+        src: "{{ ansible_env.HOME }}/2nd-brain"
+        dest: "{{ ansible_env.HOME }}/org-2nd-brain"
+        state: link
+      when: clone_second_brain
+    
+    # Development Environment Setup
+    - name: Clone cDevSetup repository
+      become: no
+      git:
+        repo: "https://github.com/{{ github_user }}/cDevSetup.git"
+        dest: "{{ ansible_env.HOME }}/.devsetup"
+        update: yes
+    
+    # Embedded Development Tools
+    - name: Install embedded development tools
+      apt:
+        name:
+          - minicom
+          - screen
+          - picocom
+          - openocd
+          - gdb-multiarch
+        state: present
+      when: install_embedded_tools
+    
+    - name: Add user to dialout group for serial access
+      user:
+        name: "{{ ansible_env.USER }}"
+        groups: dialout
+        append: yes
+      when: install_embedded_tools
+    
+    # Optional Tools
+    - name: Install optional development tools
+      apt:
+        name:
+          - htop
+          - tree
+          - jq
+          - shellcheck
+        state: present
+      when: install_optional_tools
+    
+    # Shell Configuration (enhanced from cDevSetup)
+    - name: Add development aliases and LS_COLORS fix to .bashrc
+      become: no
+      blockinfile:
+        path: "{{ ansible_env.HOME }}/.bashrc"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - Dev Environment"
+        block: |
+          # Development environment aliases
+          alias ll='ls -alF'
+          alias la='ls -A'
+          alias l='ls -CF'
+          alias vim='nvim'
+          alias vi='nvim'
+          
+          # Embedded development shortcuts
+          alias serial='sudo minicom -D /dev/ttyUSB0 -b 115200'
+          
+          # Fix awkward colors when LS inside WSL (from cDevSetup)
+          LS_COLORS=$LS_COLORS:'di=0;35:' ; export LS_COLORS
+        create: yes
+    
+    - name: Display completion message
+      debug:
+        msg:
+          - "=== Enhanced Setup Complete ==="
+          - "Based on your actual repository configurations"
+          - ""
+          - "Next steps:"
+          - "1. Log out and back in (for group membership)"
+          - "2. Run 'nvim' to complete plugin installation"
+          - "3. Run 'emacs' to complete Spacemacs package installation"
+          - "4. Verify language servers are working"
+          - "5. Check ~/org directories for GTD and ROAM setup"
+          - ""
+          - "Language servers installed:"
+          - "  - CLANG (C/C++)"
+          - "  - bash-language-server"
+          - "  - typescript-language-server"
+          - "  - python-lsp-server"
